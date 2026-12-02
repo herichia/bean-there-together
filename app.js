@@ -107,10 +107,10 @@ function visitScore(v) {
 }
 const visitsFor = (cafeId) => S.data.visits.filter((v) => v.cafeId === cafeId).sort(byDateDesc);
 function levelFor(n) {
-  if (n >= 25) return { key: 'spot', label: 'Our Spot', icon: '👑' };
-  if (n >= 10) return { key: 'regular', label: 'Regular', icon: '⭐' };
-  if (n >= 3) return { key: 'returning', label: 'Returning', icon: '🌱' };
-  return { key: 'new', label: 'New', icon: '☕' };
+  if (n >= 25) return { key: 'spot', label: 'Our Spot', icon: '' };
+  if (n >= 10) return { key: 'regular', label: 'Regular', icon: '' };
+  if (n >= 3) return { key: 'returning', label: 'Returning', icon: '' };
+  return { key: 'new', label: 'New', icon: '' };
 }
 function cafeStats(cafeId) {
   const vs = visitsFor(cafeId);
@@ -220,7 +220,7 @@ const cover = (c) => (c.coverThumb
   ? `<div class="cover"><img src="${c.coverThumb}" alt="" loading="lazy"></div>`
   : `<div class="cover ph">${I.cup}</div>`);
 const stat = (value, label) => `<div class="stat card"><b>${esc(String(value))}</b><span>${label}</span></div>`;
-const badge = (lvl) => `<span class="badge lvl-${lvl.key}">${lvl.icon} ${lvl.label}</span>`;
+const badge = (lvl) => `<span class="badge lvl-${lvl.key}">${lvl.label}</span>`;
 
 function cafeCard(c, s) {
   return `<a class="cafe-card card" href="#/cafe/${c.id}" data-name="${esc(c.name.toLowerCase())}">${cover(c)}
@@ -268,7 +268,7 @@ function pageHome() {
   <section class="hero card">
     <div class="hero-art">${steamCup()}</div>
     <div class="hero-text">
-      <p class="hand big">Hi ${esc(nameOf(S.user))} ♡</p>
+      <p class="muted">Hi ${esc(nameOf(S.user))}</p>
       ${daysTog != null && daysTog >= 0
     ? `<h1><span class="num">${daysTog.toLocaleString()}</span> days together</h1><p class="muted">since ${fmtDate(s.togetherSince)}</p>`
     : '<h1>Welcome to our café diary</h1>'}
@@ -286,9 +286,9 @@ function pageHome() {
       ${rec ? `<p class="record">Record: <b>${rec.n} cafés</b> in one day · <a href="#/hops">${esc(rec.hop.name)}</a></p>` : ''}
     </section>
   </div>
-  ${spot ? `<a class="card spot" href="#/cafe/${spot.c.id}">${cover(spot.c)}<div><p class="eyebrow">👑 Our spot</p><h3>${esc(spot.c.name)}</h3>
-    <p class="muted">${spot.s.together} visit${spot.s.together === 1 ? '' : 's'} together · ${spot.s.level.icon} ${spot.s.level.label}</p></div></a>` : ''}
-  ${whiles.map((x) => `<a class="card nudge" href="#/cafe/${x.c.id}"><span class="nudge-eyes">👀</span><span>You haven't been to <b>${esc(x.c.name)}</b> in ${agoText(x.s.last)}.</span></a>`).join('')}
+  ${spot ? `<a class="card spot" href="#/cafe/${spot.c.id}">${cover(spot.c)}<div><p class="eyebrow">Our spot</p><h3>${esc(spot.c.name)}</h3>
+    <p class="muted">${spot.s.together} visit${spot.s.together === 1 ? '' : 's'} together · ${spot.s.level.label}</p></div></a>` : ''}
+  ${whiles.map((x) => `<a class="card nudge" href="#/cafe/${x.c.id}"><span>You haven't been to <b>${esc(x.c.name)}</b> in ${agoText(x.s.last)}.</span></a>`).join('')}
   <section class="block">
     <div class="section-head"><h2>Latest visits</h2>${latest.length ? '<a href="#/cafes" class="link">All cafés →</a>' : ''}</div>
     ${latest.length ? `<div class="list">${latest.map(visitRow).join('')}</div>`
@@ -456,7 +456,7 @@ function pageHops() {
   const rec = hopRecord();
   return `<div class="page-head"><h1>Hop days</h1><a class="btn primary" href="#/log">${I.plus} Log a visit</a></div>
   <p class="muted lead">Days we visited more than one café. Pick a hop day when you log each visit.</p>
-  ${rec ? `<p class="record card">🏆 Record: <b>${rec.n} cafés</b> in one day</p>` : ''}
+  ${rec ? `<p class="record card">Record: <b>${rec.n} cafés</b> in one day</p>` : ''}
   ${hops.length ? hops.map(({ h, vs }) => `<article class="card hop">
     <div class="visit-head"><div><h3>${esc(h.name)}</h3><span class="muted small">${fmtDate(h.date)}</span></div>
       ${vs.length >= 2 ? `<span class="badge lvl-regular">${vs.length}-café day!</span>` : ''}</div>
@@ -467,7 +467,7 @@ function pageHops() {
 
 function pageWishlist() {
   const items = [...S.data.wishlist].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  return `<div class="page-head"><h1>Want to try</h1>${items.length ? '<button class="btn primary" data-action="surprise">🎲 Surprise me</button>' : ''}</div>
+  return `<div class="page-head"><h1>Want to try</h1>${items.length ? '<button class="btn primary" data-action="surprise">Surprise me</button>' : ''}</div>
   <form class="card form" data-form="wish-add">
     <div class="row2"><label>Café<input name="name" required placeholder="Café name"></label>
     <label>Address or area<input name="address" placeholder="Optional"></label></div>
@@ -818,7 +818,7 @@ const FORMS = {
     if (pend.length && !cafe?.coverThumb) await store.set('cafes', cafeId, { coverThumb: pend[0].thumb });
     if (f.dataset.wish) await store.remove('wishlist', f.dataset.wish);
     S.pending = []; S.removed = new Set();
-    toast(old ? 'Visit updated ☕' : 'Visit saved ☕');
+    toast(old ? 'Visit updated' : 'Visit saved');
     location.hash = `#/cafe/${cafeId}`;
   },
 
@@ -827,7 +827,7 @@ const FORMS = {
       name: String(fd.get('name')).trim(), address: String(fd.get('address') || '').trim(),
       notes: String(fd.get('notes') || '').trim(), addedBy: S.user, createdAt: Date.now(),
     });
-    toast('Added to the wishlist ♡');
+    toast('Added to the wishlist');
   },
 
   async 'date-save'(f, fd) {

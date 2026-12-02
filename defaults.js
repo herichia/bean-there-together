@@ -22,14 +22,14 @@ export const ACCENTS = ['#C8956D', '#A86B4C', '#B5838D', '#9C8452', '#7D8B6A', '
 
 export const DEFAULT_SETTINGS = {
   siteName: 'Bean There Together',
-  togetherSince: '2025-01-04',
+  togetherSince: '2026-01-04',
   names: { gersh: 'Gersh', simar: 'Simar' },
   avatars: { gersh: '', simar: '' },
   accent: '#C8956D',
 };
 
 export const DEFAULT_DATES = [
-  { title: 'Our anniversary', month: 1, day: 4, year: 2025, repeats: true, note: '' },
+  { title: 'Our anniversary', month: 1, day: 4, year: 2026, repeats: true, note: '' },
   { title: "Gersh's birthday", month: 6, day: 3, year: null, repeats: true, note: '' },
   { title: "Simar's birthday", month: 4, day: 20, year: null, repeats: true, note: '' },
 ];
