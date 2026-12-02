@@ -1,0 +1,19 @@
+rules_version = '2';
+
+// Only the two Bean There Together accounts can read or write anything.
+// Everyone else (including people who find the website link) is blocked.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isUs() {
+      return request.auth != null
+        && request.auth.token.email in [
+          'gersh@beantheretogether.app',
+          'simar@beantheretogether.app'
+        ];
+    }
+
+    match /{document=**} {
+      allow read, write: if isUs();
+    }
+  }
+}
