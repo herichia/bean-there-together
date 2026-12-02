@@ -25,7 +25,7 @@ function seed() {
   const now = Date.now();
   const db = {
     settings: structuredClone(DEFAULT_SETTINGS),
-    cafes: {}, visits: {}, hopdays: {}, wishlist: {}, dates: {}, photos: {}, photoFull: {},
+    cafes: {}, visits: {}, hopdays: {}, trips: {}, wishlist: {}, dates: {}, photos: {}, photoFull: {},
   };
   DEFAULT_DATES.forEach((d, i) => { db.dates['d' + i] = { ...d, createdAt: now + i }; });
   db.cafes.c1 = { name: 'Sample: Little Bean Café', address: 'Queen St W, Toronto', createdAt: now };
@@ -49,6 +49,7 @@ export function createStore() {
   let db;
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; }
   if (!db) db = seed();
+  db.trips = db.trips || {};
   let user = localStorage.getItem(USER_KEY);
   if (!USERS.includes(user)) user = null;
   let authCb = () => {};
@@ -57,7 +58,7 @@ export function createStore() {
   const list = (col) => Object.entries(db[col]).map(([id, v]) => ({ id, ...v }));
   const snapshot = () => ({
     settings: db.settings,
-    cafes: list('cafes'), visits: list('visits'), hopdays: list('hopdays'),
+    cafes: list('cafes'), visits: list('visits'), hopdays: list('hopdays'), trips: list('trips'),
     wishlist: list('wishlist'), dates: list('dates'),
   });
   function emit() {
@@ -97,12 +98,13 @@ export function createStore() {
     async addPhoto({ full, ...meta }) {
       const id = uid(); db.photos[id] = meta; db.photoFull[id] = full; emit(); return id;
     },
-    async listPhotos({ cafeId, visitId, limit = 30, cursor = 0 } = {}) {
+    async listPhotos({ cafeId, visitId, tripId, limit = 30, cursor = 0 } = {}) {
       let arr = list('photos');
       if (cafeId) arr = arr.filter((p) => p.cafeId === cafeId);
       if (visitId) arr = arr.filter((p) => p.visitId === visitId);
+      if (tripId) arr = arr.filter((p) => p.tripId === tripId);
       arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      if (cafeId || visitId) return { items: arr, cursor: null };
+      if (cafeId || visitId || tripId) return { items: arr, cursor: null };
       const start = cursor || 0;
       return { items: arr.slice(start, start + limit), cursor: start + limit < arr.length ? start + limit : null };
     },

@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 import {
-  USERS, CATEGORIES, DRINK_TYPES, SUGGESTED_TAGS, ACCENTS,
+  USERS, CATEGORIES, DRINK_TYPES, SUGGESTED_TAGS, ACCENTS, THEMES, FONTS, CORNERS, DEFAULT_SETTINGS,
 } from './defaults.js';
 
 const DEMO = !firebaseConfig || !firebaseConfig.apiKey || /PASTE/i.test(firebaseConfig.apiKey);
@@ -11,6 +11,7 @@ const store = DEMO
 const S = {
   user: null, data: null, loadError: '', lastRoute: '',
   pending: [], removed: new Set(), gallery: null, photoMeta: new Map(),
+  existing: [], focusChanges: new Map(), coverPick: null,
 };
 const FORM_ROUTES = new Set(['log', 'settings']);
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -32,10 +33,19 @@ const fmtDate = (s) => (s ? parseISO(s).toLocaleDateString('en-CA', { month: 'sh
 const fmtMD = (d) => d.toLocaleDateString('en-CA', { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' });
 const ordinal = (n) => { const s = ['th', 'st', 'nd', 'rd']; const v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
 const splitTags = (s) => String(s || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+const focusPos = (f) => (f ? `${f.x}% ${f.y}%` : '50% 50%');
+const fmtShort = (s) => (s ? parseISO(s).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }) : '');
 const byDateDesc = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0);
 
 const nameOf = (u) => S.data?.settings?.names?.[u] || cap(u || '');
 const cafeById = (id) => S.data.cafes.find((c) => c.id === id);
+const tripById = (id) => (id ? S.data.trips.find((t) => t.id === id) : null);
+const tripVisits = (id) => S.data.visits.filter((v) => v.tripId === id);
+function tripRange(t) {
+  if (!t.start) return '';
+  if (!t.end || t.end === t.start) return fmtDate(t.start);
+  return `${fmtShort(t.start)} – ${fmtDate(t.end)}`;
+}
 function avatar(u, size = '') {
   const src = S.data?.settings?.avatars?.[u];
   return src
@@ -77,6 +87,7 @@ const I = {
   route: '<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8.2 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.8"/></svg>',
   gear: '<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>',
   dots: '<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>',
+  trip: '<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><rect x="3.5" y="7.5" width="17" height="12.5" rx="2"/><path d="M9 7.5V5.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3.5 12.5h17"/></svg>',
   pin: '<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>',
 };
 const steamCup = (cls = '') => `<svg viewBox="0 0 120 120" class="steam-cup ${cls}" aria-hidden="true">
@@ -88,7 +99,7 @@ const steamCup = (cls = '') => `<svg viewBox="0 0 120 120" class="steam-cup ${cl
 
 const NAV = [
   ['home', 'Home', I.home], ['cafes', 'Cafés', I.cup], ['log', 'Log a visit', I.plus],
-  ['gallery', 'Gallery', I.photo], ['hops', 'Hop days', I.route], ['wishlist', 'Wishlist', I.heart],
+  ['gallery', 'Gallery', I.photo], ['hops', 'Hop days', I.route], ['trips', 'Trips', I.trip], ['wishlist', 'Wishlist', I.heart],
   ['dates', 'Dates', I.cal], ['settings', 'Settings', I.gear],
 ];
 
@@ -217,7 +228,7 @@ function cupInput(u, cat, label, value = 0) {
 }
 const emptyState = (msg, extra = '') => `<div class="empty card">${steamCup('small')}<p class="hand big">${esc(msg)}</p>${extra}</div>`;
 const cover = (c) => (c.coverThumb
-  ? `<div class="cover"><img src="${c.coverThumb}" alt="" loading="lazy"></div>`
+  ? `<div class="cover"><img src="${c.coverThumb}" alt="" loading="lazy" style="object-position:${focusPos(c.coverFocus)}"></div>`
   : `<div class="cover ph">${I.cup}</div>`);
 const stat = (value, label) => `<div class="stat card"><b>${esc(String(value))}</b><span>${label}</span></div>`;
 const badge = (lvl) => `<span class="badge lvl-${lvl.key}">${lvl.label}</span>`;
@@ -233,7 +244,7 @@ function visitRow(v) {
   const who = USERS.filter((u) => present(v, u))
     .map((u) => `${esc(nameOf(u))}: ${esc(drinksOf(v, u).map((d) => d.name).join(', ') || '—')}`).join(' · ');
   return `<a class="row card" href="#/cafe/${v.cafeId}"><div class="row-main"><b>${esc(c?.name || 'Café')}</b>
-    <span class="muted small">${fmtDate(v.date)}${v.hopId ? ' · hop day' : ''}</span>
+    <span class="muted small">${fmtDate(v.date)}${v.hopId ? ' · hop day' : ''}${tripById(v.tripId) ? ` · ${esc(tripById(v.tripId).name)}` : ''}</span>
     <span class="drinks-line">${who}</span></div>${cups(visitScore(v), 'sm')}</a>`;
 }
 function polaroid(p, i) {
@@ -241,8 +252,17 @@ function polaroid(p, i) {
   const c = cafeById(p.cafeId);
   const tilt = (((i * 37) % 7) - 3) * 0.7;
   return `<figure class="polaroid" style="--tilt:${tilt}deg" data-action="photo-open" data-id="${p.id}" tabindex="0">
-    <img src="${p.thumb}" alt="${esc(p.caption || c?.name || 'Photo')}" loading="lazy">
+    <img src="${p.thumb}" alt="${esc(p.caption || c?.name || 'Photo')}" loading="lazy" style="object-position:${focusPos(p.focus)}">
     <figcaption>${esc(p.caption || c?.name || '')}</figcaption></figure>`;
+}
+function photoTile(p) {
+  S.photoMeta.set(p.id, p);
+  const c = cafeById(p.cafeId);
+  const t = tripById(p.tripId);
+  const label = p.caption || c?.name || t?.name || '';
+  return `<figure class="tile" data-action="photo-open" data-id="${p.id}" tabindex="0">
+    <img src="${p.thumb}" alt="${esc(label || 'Photo')}" loading="lazy">
+    ${label ? `<figcaption>${esc(label)}</figcaption>` : ''}</figure>`;
 }
 
 /* ---------------- pages ---------------- */
@@ -325,6 +345,7 @@ function visitCard(v) {
   return `<article class="visit card">
     <div class="visit-head"><div class="visit-meta"><b>${fmtDate(v.date)}</b>
       ${hop ? `<a class="chip sm" href="#/hops">${I.route} ${esc(hop.name)}</a>` : ''}
+      ${tripById(v.tripId) ? `<a class="chip sm" href="#/trip/${v.tripId}">${I.trip} ${esc(tripById(v.tripId).name)}</a>` : ''}
       ${solo ? `<span class="chip sm">${esc(nameOf(solo))} solo</span>` : ''}</div>
       <a class="link small" href="#/log?visit=${v.id}">Edit</a></div>
     <div class="visit-people">${USERS.filter((u) => present(v, u)).map((u) => `<div class="vp">${avatar(u, 'sm')}<div>
@@ -391,6 +412,12 @@ function pageLog(r) {
   const cafes = [...d.cafes].sort((a, b) => a.name.localeCompare(b.name));
   const newCafe = !cafeId && (wish || !cafes.length);
   const hops = [...d.hopdays].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 20);
+  const trips = [...d.trips].sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  const today = todayISO();
+  const tripId = v ? (v.tripId || '') : (r.params.get('trip')
+    || trips.find((t) => t.start && t.start <= today && (t.end || t.start) >= today)?.id || '');
+  const presetTrip = tripById(tripId);
+  const defDate = v?.date || (presetTrip && !(presetTrip.start <= today && (presetTrip.end || presetTrip.start) >= today) ? presetTrip.start : today);
   const blank = { present: true, drinks: [], ratings: {} };
   const people = v?.people || { [USERS[0]]: blank, [USERS[1]]: blank };
   const knownTags = [...new Set([...SUGGESTED_TAGS, ...d.visits.flatMap((x) => x.tags || [])])];
@@ -406,7 +433,7 @@ function pageLog(r) {
           ${cafes.map((c) => `<option value="${c.id}" ${c.id === cafeId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
           <option value="__new" ${newCafe ? 'selected' : ''}>+ New café</option>
         </select></label>
-      <label>Date<input type="date" name="date" value="${esc(v?.date || todayISO())}" max="${todayISO()}" required></label>
+      <label>Date<input type="date" name="date" value="${esc(defDate)}" max="${todayISO()}" required></label>
     </div>
     <div class="row2 newcafe" ${newCafe ? '' : 'hidden'}>
       <label>Café name<input name="cafeName" value="${esc(wish?.name || '')}" placeholder="e.g. Little Bean Café"></label>
@@ -417,7 +444,15 @@ function pageLog(r) {
         <select name="hopId"><option value="">Not a hop day</option>
           ${hops.map((h) => `<option value="${h.id}" ${v?.hopId === h.id ? 'selected' : ''}>${esc(h.name)} · ${fmtDate(h.date)}</option>`).join('')}
           <option value="__new">+ New hop day</option></select></label>
-      <label class="newhop" hidden>Hop day name<input name="hopName" placeholder="e.g. Saturday in Kensington"></label>
+      <label>Trip
+        <select name="tripId"><option value="">Not part of a trip</option>
+          ${trips.map((t) => `<option value="${t.id}" ${tripId === t.id ? 'selected' : ''}>${esc(t.name)} · ${tripRange(t)}</option>`).join('')}
+          <option value="__new">+ New trip</option></select></label>
+    </div>
+    <label class="newhop" hidden>Hop day name<input name="hopName" placeholder="e.g. Saturday in Kensington"></label>
+    <div class="newtrip" hidden>
+      <div class="row3"><label>Trip name<input name="tripName" placeholder="e.g. Montreal weekend"></label>
+      <label>From<input type="date" name="tripStart"></label><label>To<input type="date" name="tripEnd"></label></div>
     </div>
     <fieldset class="who"><legend>Who was there?</legend>
       ${USERS.map((u) => `<label class="check pill">${avatar(u, 'sm')}<input type="checkbox" name="present_${u}" ${people[u]?.present !== false ? 'checked' : ''}> ${esc(nameOf(u))}</label>`).join('')}
@@ -437,6 +472,7 @@ function pageLog(r) {
     <label>Note<textarea name="note" rows="3" placeholder="What made this visit special?">${esc(v?.note || '')}</textarea></label>
     <div class="photos-field">
       <p class="label">Photos</p>
+      <p class="muted small focus-hint">Tap each photo on the coffee to keep it in frame. Tap “Cover” to use it as the café's cover.</p>
       <div class="thumbs" id="existing"></div>
       <div class="thumbs" id="pending"></div>
       <p class="muted small" id="photo-status"></p>
@@ -498,13 +534,14 @@ function pageDates() {
 
 function pageGallery() {
   return `<div class="page-head"><h1>Gallery</h1><a class="btn primary" href="#/log">${I.plus} Log a visit</a></div>
-  <div class="gallery" id="gallery"><p class="muted">Loading photos…</p></div>
+  <div class="masonry" id="gallery"><p class="muted">Loading photos…</p></div>
   <div class="center"><button class="btn ghost" data-action="gallery-more" id="gallery-more" hidden>Load more</button></div>
   <div id="gallery-empty" hidden>${emptyState('No photos yet. Add some when you log a visit.')}</div>`;
 }
 
 function pageSettings() {
   const s = S.data.settings;
+  const st = { ...DEFAULT_SETTINGS.style, ...(s.style || {}) };
   return `<div class="page-head"><h1>Settings</h1></div>
   <form class="card form" data-form="settings">
     <div class="row2">
@@ -516,6 +553,14 @@ function pageSettings() {
         <label class="btn ghost sm">Change photo<input type="file" accept="image/*" data-avatar="${u}" hidden></label>
         ${s.avatars?.[u] ? `<button type="button" class="link small" data-action="avatar-clear" data-user="${u}">Remove</button>` : ''}</div>
       <label>Name shown for <b>${u}</b><input name="name_${u}" value="${esc(nameOf(u))}" maxlength="24"></label></div>`).join('')}</div>
+    <h3 class="settings-sub">Style</h3>
+    <p class="label">Theme</p>
+    <div class="theme-grid">${THEMES.map(([k, l, bg, ink, line]) => `<label class="theme-opt"><input type="radio" name="theme" value="${k}" ${st.theme === k ? 'checked' : ''}>
+      <span class="theme-prev" style="background:${bg};color:${ink};border-color:${line}"><b>Aa</b><i style="background:${ink}"></i><i class="acc"></i></span><small>${l}</small></label>`).join('')}</div>
+    <p class="label">Font</p>
+    <div class="seg">${FONTS.map(([k, l]) => `<label class="seg-opt font-prev-${k}"><input type="radio" name="font" value="${k}" ${st.font === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+    <p class="label">Corners</p>
+    <div class="seg">${CORNERS.map(([k, l]) => `<label class="seg-opt corner-prev-${k}"><input type="radio" name="corners" value="${k}" ${st.corners === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
     <p class="label">Accent colour</p>
     <div class="swatches">${ACCENTS.map((a) => `<label class="swatch" style="--c:${a}"><input type="radio" name="accent" value="${a}" ${s.accent === a ? 'checked' : ''}><span></span></label>`).join('')}
       <label class="swatch custom" title="Custom colour"><input type="color" name="accentCustom" value="${esc(s.accent || '#C8956D')}"></label></div>
@@ -532,7 +577,65 @@ function pageSettings() {
   <div class="center"><button class="btn ghost" data-action="logout">Sign out of ${esc(nameOf(S.user))}</button></div>`;
 }
 
+function pageTrips() {
+  const trips = [...S.data.trips].sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  return `<div class="page-head"><h1>Trips</h1><button class="btn primary" data-action="trip-edit">${I.plus} New trip</button></div>
+  ${trips.length ? `<div class="cafe-grid">${trips.map((t) => {
+    const vs = tripVisits(t.id);
+    const n = new Set(vs.map((v) => v.cafeId)).size;
+    const pl = (t.places || []).length;
+    return `<a class="cafe-card card" href="#/trip/${t.id}">${cover(t)}<div class="cc-body"><h3>${esc(t.name)}</h3>
+      <p class="muted small">${tripRange(t)}</p>
+      <p class="muted small">${n} café${n === 1 ? '' : 's'}${pl ? ` · ${pl} other place${pl === 1 ? '' : 's'}` : ''}</p></div></a>`;
+  }).join('')}</div>` : emptyState('No trips yet. Add one for your next getaway.', `<button class="btn primary" data-action="trip-edit">New trip</button>`)}`;
+}
+
+function pageTrip(r) {
+  const t = tripById(r.id);
+  if (!t) return emptyState('That trip was not found.', '<a class="btn" href="#/trips">Back to trips</a>');
+  const vs = tripVisits(t.id).sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0));
+  const cafes = new Set(vs.map((v) => v.cafeId)).size;
+  const drinks = vs.reduce((n, v) => n + USERS.reduce((m, u) => m + drinksOf(v, u).length, 0), 0);
+  const places = t.places || [];
+  const nights = t.start && t.end ? daysBetween(parseISO(t.start), parseISO(t.end)) : 0;
+  return `<a class="back link" href="#/trips">← All trips</a>
+  <section class="trip-head">
+    <p class="eyebrow">Trip</p>
+    <h1>${esc(t.name)}</h1>
+    <p class="muted">${tripRange(t)}${nights > 0 ? ` · ${nights + 1} days` : ''}</p>
+    ${t.note ? `<p>${esc(t.note)}</p>` : ''}
+    <div class="actions"><a class="btn primary" href="#/log?trip=${t.id}">${I.plus} Log a café</a>
+      <label class="btn ghost">${I.photo} Add photos<input type="file" accept="image/*" multiple data-trip-photos="${t.id}" hidden></label>
+      <button class="btn ghost" data-action="trip-edit" data-id="${t.id}">Edit trip</button></div>
+  </section>
+  <div class="stat-grid">${stat(cafes, `café${cafes === 1 ? '' : 's'}`)}${stat(drinks, 'drinks')}${stat(places.length, 'other places')}</div>
+  <div class="grid2">
+    <section class="card"><h3>Cafés</h3>
+      ${vs.length ? `<div class="mini-list">${vs.map((v) => `<a href="#/cafe/${v.cafeId}" class="mini"><span><b>${esc(cafeById(v.cafeId)?.name || 'Café')}</b><span class="muted small">${fmtShort(v.date)}</span></span>${cups(visitScore(v), 'xs')}</a>`).join('')}</div>`
+    : '<p class="muted small">No cafés logged on this trip yet.</p>'}
+    </section>
+    <section class="card"><h3>Other places</h3>
+      ${places.length ? `<div class="mini-list">${places.map((pl) => `<div class="mini"><span><b>${esc(pl.name)}</b>${pl.note ? `<span class="muted small">${esc(pl.note)}</span>` : ''}</span></div>`).join('')}</div>`
+    : '<p class="muted small">Add sights, restaurants or shops in “Edit trip”.</p>'}
+    </section>
+  </div>
+  <section class="block"><div class="section-head"><h2>Photos</h2><span class="muted small" id="trip-photo-status"></span></div>
+    <div class="masonry" id="trip-photos"></div>
+    <p class="muted small" id="trip-photos-empty" hidden>No photos yet. Add some here or when you log a café.</p>
+  </section>`;
+}
+async function loadTripPhotos(id) {
+  try {
+    const { items } = await store.listPhotos({ tripId: id });
+    const el = $('#trip-photos');
+    if (!el) return;
+    el.innerHTML = items.map(photoTile).join('');
+    $('#trip-photos-empty').hidden = items.length > 0;
+  } catch (e) { console.error(e); }
+}
+
 const PAGES = {
+  trips: pageTrips, trip: pageTrip,
   home: pageHome, cafes: pageCafes, cafe: pageCafe, log: pageLog, hops: pageHops,
   wishlist: pageWishlist, dates: pageDates, gallery: pageGallery, settings: pageSettings,
 };
@@ -564,8 +667,8 @@ function loginView() {
 
 function shell(active, content) {
   const s = S.data.settings;
-  const link = ([k, label, ico]) => `<a href="#/${k}" class="${active === k || (k === 'cafes' && active === 'cafe') ? 'active' : ''}">${ico}<span>${label}</span></a>`;
-  const moreActive = ['hops', 'wishlist', 'dates', 'settings'].includes(active);
+  const link = ([k, label, ico]) => `<a href="#/${k}" class="${active === k || (k === 'cafes' && active === 'cafe') || (k === 'trips' && active === 'trip') ? 'active' : ''}">${ico}<span>${label}</span></a>`;
+  const moreActive = ['hops', 'trips', 'trip', 'wishlist', 'dates', 'settings'].includes(active);
   return `<div class="shell">
     <aside class="side">
       <a class="brand" href="#/home">${I.cup}<span>${esc(s.siteName)}</span></a>
@@ -596,7 +699,8 @@ function render() {
   const key = `${r.name}/${r.id || ''}?${r.params}`;
   const entering = key !== S.lastRoute;
   S.lastRoute = key;
-  if (entering && r.name === 'log') { S.pending = []; S.removed = new Set(); }
+  if (entering && r.name === 'log') { S.pending = []; S.removed = new Set(); S.existing = []; S.focusChanges = new Map(); S.coverPick = null; }
+  if (r.name !== 'settings') applySettings();
   if (entering && r.name === 'gallery') S.gallery = null;
   const page = PAGES[r.name] || pageHome;
   app.innerHTML = shell(r.name, page(r));
@@ -617,14 +721,12 @@ function afterRender(r) {
     const id = r.params.get('visit');
     if (id) {
       store.listPhotos({ visitId: id }).then(({ items }) => {
-        const box = $('#existing');
-        if (!box) return;
-        box.innerHTML = items.filter((p) => !S.removed.has(p.id)).map((p) => `<div class="thumb"><img src="${p.thumb}" alt="">
-          <span class="cap">${esc(p.caption || '')}</span>
-          <button type="button" class="icon-btn" data-action="existing-remove" data-id="${p.id}" aria-label="Remove photo">×</button></div>`).join('');
+        S.existing = items;
+        drawExisting();
       }).catch((e) => console.error(e));
     }
   }
+  if (r.name === 'trip' && tripById(r.id)) loadTripPhotos(r.id);
   if (r.name === 'gallery') loadGallery(false);
 }
 
@@ -660,18 +762,37 @@ async function addPendingFiles(files) {
   for (const f of list) {
     try {
       const img = await loadImg(f);
-      S.pending.push({ key: uid(), full: compress(img, 1200, 0.8, 230000), thumb: compress(img, 480, 0.72, 45000), caption: '' });
+      S.pending.push({ key: uid(), full: compress(img, 1200, 0.8, 230000), thumb: compress(img, 480, 0.72, 45000), caption: '', focus: { x: 50, y: 50 } });
       drawPending();
     } catch (e) { console.error(e); toast(`Couldn't read ${f.name}`); }
   }
   if (note) note.textContent = '';
 }
+const focusPick = (kind, id, thumb, f) => `<div class="focus-pick" data-action="focus" data-kind="${kind}" data-id="${id}">
+  <img src="${thumb}" alt=""><span class="dot" style="left:${f?.x ?? 50}%;top:${f?.y ?? 50}%"></span></div>`;
+const isCover = (kind, id) => S.coverPick?.kind === kind && S.coverPick?.id === id;
 function drawPending() {
   const box = $('#pending');
   if (!box) return;
-  box.innerHTML = S.pending.map((p) => `<div class="thumb"><img src="${p.thumb}" alt="">
+  box.innerHTML = S.pending.map((p) => `<div class="thumb">${focusPick('pending', p.key, p.thumb, p.focus)}
     <input placeholder="Caption" value="${esc(p.caption)}" data-caption="${p.key}" aria-label="Caption">
+    <button type="button" class="chip sm ${isCover('pending', p.key) ? 'on' : ''}" data-action="cover-pick" data-kind="pending" data-id="${p.key}">Cover</button>
     <button type="button" class="icon-btn" data-action="pending-remove" data-id="${p.key}" aria-label="Remove photo">×</button></div>`).join('');
+  updateFocusHint();
+}
+function drawExisting() {
+  const box = $('#existing');
+  if (!box) return;
+  box.innerHTML = S.existing.filter((p) => !S.removed.has(p.id)).map((p) => `<div class="thumb">
+    ${focusPick('existing', p.id, p.thumb, S.focusChanges.get(p.id) || p.focus)}
+    <span class="cap">${esc(p.caption || '')}</span>
+    <button type="button" class="chip sm ${isCover('existing', p.id) ? 'on' : ''}" data-action="cover-pick" data-kind="existing" data-id="${p.id}">Cover</button>
+    <button type="button" class="icon-btn" data-action="existing-remove" data-id="${p.id}" aria-label="Remove photo">×</button></div>`).join('');
+  updateFocusHint();
+}
+function updateFocusHint() {
+  const h = $('.focus-hint');
+  if (h) h.hidden = !(S.pending.length || S.existing.some((p) => !S.removed.has(p.id)));
 }
 async function loadGallery(more) {
   if (!S.gallery) S.gallery = { items: [], cursor: null, done: false, loading: false, started: false };
@@ -692,7 +813,7 @@ function drawGallery() {
   const el = $('#gallery');
   if (!el || !S.gallery) return;
   const g = S.gallery;
-  el.innerHTML = g.items.map(polaroid).join('');
+  el.innerHTML = g.items.map(photoTile).join('');
   $('#gallery-more').hidden = g.done;
   $('#gallery-empty').hidden = g.items.length > 0;
 }
@@ -702,7 +823,7 @@ async function openPhoto(id) {
   const c = cafeById(p.cafeId);
   openModal(`<figure class="lightbox"><img id="lb-img" src="${p.thumb}" alt="">
     <figcaption>${p.caption ? `<span class="hand big">${esc(p.caption)}</span>` : ''}
-    <span class="muted small">${c ? `<a class="link" href="#/cafe/${c.id}" data-action="close-modal">${esc(c.name)}</a> · ` : ''}${fmtDate(p.date)} · added by ${esc(nameOf(p.by))}</span></figcaption></figure>
+    <span class="muted small">${c ? `<a class="link" href="#/cafe/${c.id}" data-action="close-modal">${esc(c.name)}</a> · ` : ''}${tripById(p.tripId) ? `<a class="link" href="#/trip/${p.tripId}" data-action="close-modal">${esc(tripById(p.tripId).name)}</a> · ` : ''}${fmtDate(p.date)} · added by ${esc(nameOf(p.by))}</span></figcaption></figure>
     <button class="icon-btn close" data-action="close-modal" aria-label="Close">×</button>`, 'photo');
   try {
     const full = await store.getPhotoFull(id);
@@ -733,6 +854,20 @@ function openCafeModal(id) {
     <label>Name<input name="name" value="${esc(c.name)}" required></label>
     <label>Address or area<input name="address" value="${esc(c.address || '')}"></label>
     <div class="actions spread"><button type="button" class="btn danger ghost" data-action="cafe-delete" data-id="${id}">Delete café</button>
+      <div><button type="button" class="btn ghost" data-action="close-modal">Cancel</button> <button class="btn primary">Save</button></div></div></form>`);
+}
+function openTripModal(id) {
+  const t = id ? tripById(id) : { name: '', start: todayISO(), end: todayISO(), note: '', places: [] };
+  if (!t) return;
+  const placesText = (t.places || []).map((p) => (p.note ? `${p.name} – ${p.note}` : p.name)).join('\n');
+  openModal(`<form data-form="trip-save" class="form" data-id="${id || ''}"><h2>${id ? 'Edit trip' : 'New trip'}</h2>
+    <label>Trip name<input name="name" value="${esc(t.name)}" required placeholder="e.g. Montreal weekend"></label>
+    <div class="row2"><label>From<input type="date" name="start" value="${esc(t.start || '')}" required></label>
+      <label>To<input type="date" name="end" value="${esc(t.end || '')}"></label></div>
+    <label>Note<textarea name="note" rows="2" placeholder="What was this trip about?">${esc(t.note || '')}</textarea></label>
+    <label>Other places <span class="muted small">one per line, e.g. Old Port – sunset walk</span>
+      <textarea name="places" rows="4">${esc(placesText)}</textarea></label>
+    <div class="actions spread">${id ? `<button type="button" class="btn danger ghost" data-action="trip-delete" data-id="${id}">Delete trip</button>` : '<span></span>'}
       <div><button type="button" class="btn ghost" data-action="close-modal">Cancel</button> <button class="btn primary">Save</button></div></div></form>`);
 }
 function openDateModal(id) {
@@ -798,8 +933,15 @@ const FORMS = {
       const name = String(fd.get('hopName') || '').trim() || `Café hop · ${fmtDate(date)}`;
       hopId = await store.add('hopdays', { name, date, createdAt: Date.now() });
     }
+    let tripId = String(fd.get('tripId') || '');
+    if (tripId === '__new') {
+      const name = String(fd.get('tripName') || '').trim() || `Trip · ${fmtDate(date)}`;
+      const start = String(fd.get('tripStart') || '') || date;
+      const end = String(fd.get('tripEnd') || '') || start;
+      tripId = await store.add('trips', { name, start, end: end < start ? start : end, note: '', places: [], createdAt: Date.now() });
+    }
     const visit = {
-      cafeId, date, hopId: hopId || null, people,
+      cafeId, date, hopId: hopId || null, tripId: tripId || null, people,
       tags: splitTags(fd.get('tags')), note: String(fd.get('note') || '').trim(),
       createdBy: old?.createdBy || S.user, createdAt: old?.createdAt || Date.now(), updatedAt: Date.now(),
     };
@@ -808,16 +950,37 @@ const FORMS = {
     else visitId = await store.add('visits', visit);
 
     for (const pid of S.removed) await store.removePhoto(pid);
+    const cafe = cafeById(cafeId);
+    for (const p of S.existing) {
+      if (S.removed.has(p.id)) continue;
+      const patch = {};
+      const nf = S.focusChanges.get(p.id);
+      if (nf) patch.focus = nf;
+      if ((p.tripId || null) !== (tripId || null)) patch.tripId = tripId || null;
+      if (Object.keys(patch).length) await store.set('photos', p.id, patch);
+      if (nf && cafe?.coverThumb === p.thumb) await store.set('cafes', cafeId, { coverFocus: nf });
+    }
     const pend = [...S.pending];
     for (const [i, p] of pend.entries()) {
       await store.addPhoto({
-        thumb: p.thumb, full: p.full, caption: p.caption.trim(), visitId, cafeId, date, by: S.user, createdAt: Date.now() + i,
+        thumb: p.thumb, full: p.full, caption: p.caption.trim(), visitId, cafeId, tripId: tripId || null,
+        date, by: S.user, createdAt: Date.now() + i, focus: p.focus || { x: 50, y: 50 },
       });
     }
-    const cafe = cafeById(cafeId);
-    if (pend.length && !cafe?.coverThumb) await store.set('cafes', cafeId, { coverThumb: pend[0].thumb });
+    let coverSrc = null;
+    if (S.coverPick?.kind === 'pending') coverSrc = pend.find((p) => p.key === S.coverPick.id);
+    if (S.coverPick?.kind === 'existing') {
+      const e = S.existing.find((p) => p.id === S.coverPick.id && !S.removed.has(p.id));
+      if (e) coverSrc = { thumb: e.thumb, focus: S.focusChanges.get(e.id) || e.focus };
+    }
+    if (!coverSrc && pend.length && !cafe?.coverThumb) coverSrc = pend[0];
+    if (coverSrc) await store.set('cafes', cafeId, { coverThumb: coverSrc.thumb, coverFocus: coverSrc.focus || { x: 50, y: 50 } });
+    const trip = tripById(tripId);
+    if (tripId && pend.length && !trip?.coverThumb) {
+      await store.set('trips', tripId, { coverThumb: pend[0].thumb, coverFocus: pend[0].focus || { x: 50, y: 50 } });
+    }
     if (f.dataset.wish) await store.remove('wishlist', f.dataset.wish);
-    S.pending = []; S.removed = new Set();
+    S.pending = []; S.removed = new Set(); S.existing = []; S.focusChanges = new Map(); S.coverPick = null;
     toast(old ? 'Visit updated' : 'Visit saved');
     location.hash = `#/cafe/${cafeId}`;
   },
@@ -845,6 +1008,20 @@ const FORMS = {
     toast('Date saved');
   },
 
+  async 'trip-save'(f, fd) {
+    const start = String(fd.get('start'));
+    let end = String(fd.get('end') || '') || start;
+    if (end < start) end = start;
+    const places = String(fd.get('places') || '').split('\n').map((line) => {
+      const [name, ...rest] = line.split(/\s+[–-]\s+/);
+      return { name: (name || '').trim(), note: rest.join(' – ').trim() };
+    }).filter((x) => x.name);
+    const data = { name: String(fd.get('name')).trim(), start, end, note: String(fd.get('note') || '').trim(), places };
+    closeModal();
+    if (f.dataset.id) { await store.set('trips', f.dataset.id, data); toast('Trip saved'); }
+    else { const id = await store.add('trips', { ...data, createdAt: Date.now() }); location.hash = `#/trip/${id}`; }
+  },
+
   async 'cafe-save'(f, fd) {
     await store.set('cafes', f.dataset.id, { name: String(fd.get('name')).trim(), address: String(fd.get('address') || '').trim() });
     closeModal();
@@ -859,6 +1036,11 @@ const FORMS = {
       togetherSince: String(fd.get('togetherSince') || ''),
       names,
       accent: String(fd.get('accent') || fd.get('accentCustom') || '#C8956D'),
+      style: {
+        theme: String(fd.get('theme') || 'minimal'),
+        font: String(fd.get('font') || 'sans'),
+        corners: String(fd.get('corners') || 'soft'),
+      },
     });
     toast('Settings saved');
     render();
@@ -901,6 +1083,38 @@ document.addEventListener('click', async (e) => {
   const { action: a, id } = el.dataset;
   try {
     switch (a) {
+      case 'focus': {
+        const img = el.querySelector('img');
+        const rect = img.getBoundingClientRect();
+        const f = {
+          x: Math.round(Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100))),
+          y: Math.round(Math.min(100, Math.max(0, ((e.clientY - rect.top) / rect.height) * 100))),
+        };
+        if (el.dataset.kind === 'pending') { const p = S.pending.find((x) => x.key === id); if (p) p.focus = f; }
+        else S.focusChanges.set(id, f);
+        const dot = el.querySelector('.dot');
+        dot.style.left = `${f.x}%`; dot.style.top = `${f.y}%`;
+        break;
+      }
+      case 'cover-pick':
+        S.coverPick = isCover(el.dataset.kind, id) ? null : { kind: el.dataset.kind, id };
+        drawPending(); drawExisting();
+        break;
+      case 'trip-edit': openTripModal(id); break;
+      case 'trip-delete':
+        if (confirm('Delete this trip? Café visits stay; photos added only to the trip are removed.')) {
+          closeModal();
+          location.hash = '#/trips';
+          const { items } = await store.listPhotos({ tripId: id });
+          for (const p of items) {
+            if (!p.visitId) await store.removePhoto(p.id);
+            else await store.set('photos', p.id, { tripId: null });
+          }
+          for (const v of tripVisits(id)) await store.set('visits', v.id, { tripId: null });
+          await store.remove('trips', id);
+          toast('Trip deleted');
+        }
+        break;
       case 'logout': closeModal(); await store.logout(); location.hash = '#/home'; break;
       case 'more': openMore(); break;
       case 'close-modal': closeModal(); break;
@@ -972,6 +1186,32 @@ document.addEventListener('change', async (e) => {
     if (t.matches('[data-nav]')) { location.hash = t.value; return; }
     if (t.name === 'cafeId') { const box = $('.newcafe'); if (box) box.hidden = t.value !== '__new'; }
     if (t.name === 'hopId') { const box = $('.newhop'); if (box) box.hidden = t.value !== '__new'; }
+    if (t.name === 'tripId') { const box = $('.newtrip'); if (box) box.hidden = t.value !== '__new'; }
+    if (['theme', 'font', 'corners'].includes(t.name)) document.documentElement.dataset[t.name] = t.value;
+    if (t.matches('[data-trip-photos]') && t.files.length) {
+      const tripId = t.dataset.tripPhotos;
+      const trip = tripById(tripId);
+      const files = [...t.files];
+      const status = $('#trip-photo-status');
+      if (status) status.textContent = `Adding ${files.length} photo${files.length > 1 ? 's' : ''}…`;
+      let first = null;
+      for (const [i, file] of files.entries()) {
+        try {
+          const img = await loadImg(file);
+          const thumb = compress(img, 480, 0.72, 45000);
+          await store.addPhoto({
+            thumb, full: compress(img, 1200, 0.8, 230000), caption: '', visitId: null, cafeId: null, tripId,
+            date: trip?.start || todayISO(), by: S.user, createdAt: Date.now() + i, focus: { x: 50, y: 50 },
+          });
+          if (!first) first = thumb;
+        } catch (ex) { console.error(ex); toast(`Couldn't add ${file.name}`); }
+      }
+      if (first && trip && !trip.coverThumb) await store.set('trips', tripId, { coverThumb: first, coverFocus: { x: 50, y: 50 } });
+      t.value = '';
+      if (status) status.textContent = '';
+      loadTripPhotos(tripId);
+      toast('Photos added');
+    }
     if (t.name?.startsWith('present_')) {
       const sec = t.form.querySelector(`.person[data-user="${t.name.slice(8)}"]`);
       if (sec) sec.hidden = !t.checked;
@@ -1004,7 +1244,14 @@ document.addEventListener('input', (e) => {
 /* ---------------- start ---------------- */
 function applySettings() {
   const s = S.data.settings;
-  document.documentElement.style.setProperty('--accent', s.accent || '#C8956D');
+  const st = { ...DEFAULT_SETTINGS.style, ...(s.style || {}) };
+  const root = document.documentElement;
+  root.dataset.theme = st.theme;
+  root.dataset.font = st.font;
+  root.dataset.corners = st.corners;
+  const bg = THEMES.find((x) => x[0] === st.theme)?.[2] || '#FFFFFF';
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', bg);
+  root.style.setProperty('--accent', s.accent || '#C8956D');
   document.title = s.siteName || 'Bean There Together';
   try { localStorage.setItem('btt-name', s.siteName); } catch { /* ignore */ }
 }

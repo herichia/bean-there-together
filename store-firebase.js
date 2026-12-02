@@ -10,7 +10,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { USERS, EMAIL_DOMAIN, DEFAULT_SETTINGS, DEFAULT_DATES } from './defaults.js';
 
-const COLS = ['cafes', 'visits', 'hopdays', 'wishlist', 'dates'];
+const COLS = ['cafes', 'visits', 'hopdays', 'trips', 'wishlist', 'dates'];
 const fail = (msg, err) => {
   console.error(msg, err);
   window.dispatchEvent(new CustomEvent('btt-error', { detail: msg }));
@@ -50,7 +50,7 @@ export function createStore(config) {
     },
 
     subscribe(cb) {
-      const state = { settings: null, cafes: null, visits: null, hopdays: null, wishlist: null, dates: null };
+      const state = { settings: null, cafes: null, visits: null, hopdays: null, trips: null, wishlist: null, dates: null };
       let seeded = false;
       const emit = () => { if (Object.values(state).every((v) => v !== null)) cb({ ...state }); };
       const unsubs = [];
@@ -91,10 +91,11 @@ export function createStore(config) {
       await setDoc(doc(db, 'photoFull', ref.id), { data: full });
       return ref.id;
     },
-    async listPhotos({ cafeId, visitId, limit: n = 30, cursor = null } = {}) {
+    async listPhotos({ cafeId, visitId, tripId, limit: n = 30, cursor = null } = {}) {
       const col = collection(db, 'photos');
-      if (cafeId || visitId) {
-        const qs = await getDocs(query(col, where(cafeId ? 'cafeId' : 'visitId', '==', cafeId || visitId)));
+      if (cafeId || visitId || tripId) {
+        const field = cafeId ? 'cafeId' : visitId ? 'visitId' : 'tripId';
+        const qs = await getDocs(query(col, where(field, '==', cafeId || visitId || tripId)));
         const items = qs.docs.map((d) => ({ id: d.id, ...d.data() }))
           .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         return { items, cursor: null };

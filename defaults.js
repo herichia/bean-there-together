@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS = {
   names: { gersh: 'Gersh', simar: 'Simar' },
   avatars: { gersh: '', simar: '' },
   accent: '#C8956D',
+  style: { theme: 'minimal', font: 'sans', corners: 'soft' },
 };
 
 export const DEFAULT_DATES = [
@@ -33,3 +34,13 @@ export const DEFAULT_DATES = [
   { title: "Gersh's birthday", month: 6, day: 3, year: null, repeats: true, note: '' },
   { title: "Simar's birthday", month: 4, day: 20, year: null, repeats: true, note: '' },
 ];
+
+export const THEMES = [
+  ['minimal', 'Minimal', '#FFFFFF', '#161616', '#ECECEC'],
+  ['cozy', 'Cozy café', '#F6EFE6', '#4A3428', '#E8DACB'],
+  ['evening', 'Evening', '#151210', '#F2EAE3', '#2E2723'],
+  ['film', 'Film', '#ECE9E2', '#2B2A27', '#DAD5CB'],
+  ['pastel', 'Soft pastel', '#FFF6F7', '#3B2F3A', '#F2DDE2'],
+];
+export const FONTS = [['sans', 'Clean'], ['serif', 'Elegant'], ['mono', 'Typewriter']];
+export const CORNERS = [['sharp', 'Sharp'], ['soft', 'Soft'], ['round', 'Round']];
