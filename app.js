@@ -716,6 +716,15 @@ function render() {
 function afterRender(r) {
   if (r.name === 'cafe' && cafeById(r.id)) {
     store.listPhotos({ cafeId: r.id }).then(({ items }) => {
+      // Big cover at the top: swap the small preview for the full-size photo so it's sharp.
+      const c = cafeById(r.id);
+      const match = items.find((p) => p.id === c?.coverPhotoId) || items.find((p) => p.thumb === c?.coverThumb);
+      if (match) {
+        store.getPhotoFull(match.id).then((full) => {
+          const img = $('.cafe-hero .cover img');
+          if (full && img && location.hash.includes(r.id)) img.src = full;
+        }).catch((e) => console.error(e));
+      }
       const by = new Map();
       items.forEach((p) => { if (!by.has(p.visitId)) by.set(p.visitId, []); by.get(p.visitId).push(p); });
       $$('.visit-photos').forEach((el) => { el.innerHTML = (by.get(el.dataset.visit) || []).map(polaroid).join(''); });
@@ -1010,7 +1019,7 @@ const FORMS = {
     }
     const pend = [...S.pending];
     for (const [i, p] of pend.entries()) {
-      await store.addPhoto({
+      p.id = await store.addPhoto({
         thumb: p.thumb, full: p.full, hq: true, caption: p.caption.trim(), visitId, cafeId, tripId: tripId || null,
         date, by: S.user, createdAt: Date.now() + i, focus: p.focus || { x: 50, y: 50 },
       });
@@ -1019,10 +1028,10 @@ const FORMS = {
     if (S.coverPick?.kind === 'pending') coverSrc = pend.find((p) => p.key === S.coverPick.id);
     if (S.coverPick?.kind === 'existing') {
       const e = S.existing.find((p) => p.id === S.coverPick.id && !S.removed.has(p.id));
-      if (e) coverSrc = { thumb: e.thumb, focus: S.focusChanges.get(e.id) || e.focus };
+      if (e) coverSrc = { id: e.id, thumb: e.thumb, focus: S.focusChanges.get(e.id) || e.focus };
     }
     if (!coverSrc && pend.length && !cafe?.coverThumb) coverSrc = pend[0];
-    if (coverSrc) await store.set('cafes', cafeId, { coverThumb: coverSrc.thumb, coverFocus: coverSrc.focus || { x: 50, y: 50 } });
+    if (coverSrc) await store.set('cafes', cafeId, { coverThumb: coverSrc.thumb, coverFocus: coverSrc.focus || { x: 50, y: 50 }, coverPhotoId: coverSrc.id || null });
     const trip = tripById(tripId);
     if (tripId && pend.length && !trip?.coverThumb) {
       await store.set('trips', tripId, { coverThumb: pend[0].thumb, coverFocus: pend[0].focus || { x: 50, y: 50 } });
