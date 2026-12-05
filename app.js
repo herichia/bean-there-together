@@ -574,6 +574,11 @@ function pageSettings() {
       <label>Repeat new password<input type="password" name="again" autocomplete="new-password" minlength="6" required></label></div>
     <div class="actions"><button class="btn ghost">Update password</button></div>
   </form>
+  <section class="card form">
+    <h3>Photo quality</h3>
+    <p class="muted small">Photos added before Dec 5 have small, blurry previews. This rebuilds them from the full-size photos. It only needs to run once, on either of your accounts.</p>
+    <div class="actions"><button type="button" class="btn ghost" data-action="sharpen">Sharpen older photos</button><span class="muted small" id="sharpen-status"></span></div>
+  </section>
   <div class="center"><button class="btn ghost" data-action="logout">Sign out of ${esc(nameOf(S.user))}</button></div>`;
 }
 
@@ -749,11 +754,19 @@ function compress(img, max, q, maxBytes, square = false) {
   cv.width = cw; cv.height = ch;
   const ctx = cv.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cw, ch);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, cw, ch);
   let url = cv.toDataURL('image/jpeg', q);
-  while (url.length * 0.75 > maxBytes && q > 0.4) { q -= 0.08; url = cv.toDataURL('image/jpeg', q); }
+  // Lower quality a little, but never below 0.65 (that's when photos turn blocky).
+  while (url.length * 0.75 > maxBytes && q > 0.67) { q -= 0.05; url = cv.toDataURL('image/jpeg', q); }
+  // Still too big? Make it slightly smaller instead of uglier.
+  if (url.length * 0.75 > maxBytes && max > 400) return compress(img, Math.round(Math.max(cw, ch) * 0.85), 0.82, maxBytes, square);
   return url;
 }
+// Sizes: previews are sharp on phone screens; full photos open in the viewer. Both fit Firestore's 1 MB limit.
+const makeThumb = (img) => compress(img, 900, 0.85, 140000);
+const makeFull = (img) => compress(img, 1600, 0.86, 420000);
 async function addPendingFiles(files) {
   const list = [...files];
   if (!list.length) return;
@@ -762,7 +775,7 @@ async function addPendingFiles(files) {
   for (const f of list) {
     try {
       const img = await loadImg(f);
-      S.pending.push({ key: uid(), full: compress(img, 1200, 0.8, 230000), thumb: compress(img, 480, 0.72, 45000), caption: '', focus: { x: 50, y: 50 } });
+      S.pending.push({ key: uid(), full: makeFull(img), thumb: makeThumb(img), hq: true, caption: '', focus: { x: 50, y: 50 } });
       drawPending();
     } catch (e) { console.error(e); toast(`Couldn't read ${f.name}`); }
   }
@@ -830,6 +843,41 @@ async function openPhoto(id) {
     const img = $('#lb-img');
     if (img && full) img.src = full;
   } catch (e) { console.error(e); }
+}
+
+async function sharpenOldPhotos(btn) {
+  const status = $('#sharpen-status');
+  const say = (t) => { if (status) status.textContent = t; };
+  btn.disabled = true;
+  try {
+    const all = [];
+    let cursor = null;
+    do {
+      const res = await store.listPhotos({ limit: 50, cursor });
+      all.push(...res.items);
+      cursor = res.cursor;
+    } while (cursor);
+    const old = all.filter((p) => !p.hq);
+    if (!old.length) { say('All photos are already sharp.'); return; }
+    let done = 0;
+    for (const p of old) {
+      say(`Sharpening ${done + 1} of ${old.length}…`);
+      const full = await store.getPhotoFull(p.id);
+      if (!full) { done += 1; continue; }
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = full; });
+      const thumb = makeThumb(img);
+      await store.set('photos', p.id, { thumb, hq: true });
+      for (const c of S.data.cafes) if (c.coverThumb === p.thumb) await store.set('cafes', c.id, { coverThumb: thumb });
+      for (const t of S.data.trips) if (t.coverThumb === p.thumb) await store.set('trips', t.id, { coverThumb: thumb });
+      done += 1;
+    }
+    S.gallery = null;
+    say(`Done! ${done} photo${done === 1 ? '' : 's'} sharpened.`);
+    toast('Photos sharpened');
+  } catch (e) {
+    console.error(e);
+    say('Something went wrong. Try again.');
+  } finally { btn.disabled = false; }
 }
 
 /* ---------------- modals ---------------- */
@@ -963,7 +1011,7 @@ const FORMS = {
     const pend = [...S.pending];
     for (const [i, p] of pend.entries()) {
       await store.addPhoto({
-        thumb: p.thumb, full: p.full, caption: p.caption.trim(), visitId, cafeId, tripId: tripId || null,
+        thumb: p.thumb, full: p.full, hq: true, caption: p.caption.trim(), visitId, cafeId, tripId: tripId || null,
         date, by: S.user, createdAt: Date.now() + i, focus: p.focus || { x: 50, y: 50 },
       });
     }
@@ -1101,6 +1149,7 @@ document.addEventListener('click', async (e) => {
         drawPending(); drawExisting();
         break;
       case 'trip-edit': openTripModal(id); break;
+      case 'sharpen': await sharpenOldPhotos(el); break;
       case 'trip-delete':
         if (confirm('Delete this trip? Café visits stay; photos added only to the trip are removed.')) {
           closeModal();
@@ -1198,9 +1247,9 @@ document.addEventListener('change', async (e) => {
       for (const [i, file] of files.entries()) {
         try {
           const img = await loadImg(file);
-          const thumb = compress(img, 480, 0.72, 45000);
+          const thumb = makeThumb(img);
           await store.addPhoto({
-            thumb, full: compress(img, 1200, 0.8, 230000), caption: '', visitId: null, cafeId: null, tripId,
+            thumb, full: makeFull(img), hq: true, caption: '', visitId: null, cafeId: null, tripId,
             date: trip?.start || todayISO(), by: S.user, createdAt: Date.now() + i, focus: { x: 50, y: 50 },
           });
           if (!first) first = thumb;
@@ -1219,7 +1268,7 @@ document.addEventListener('change', async (e) => {
     if (t.matches('[data-photos]')) { await addPendingFiles(t.files); t.value = ''; }
     if (t.matches('[data-avatar]') && t.files[0]) {
       const img = await loadImg(t.files[0]);
-      await store.set('settings', 'main', { avatars: { [t.dataset.avatar]: compress(img, 256, 0.8, 40000, true) } });
+      await store.set('settings', 'main', { avatars: { [t.dataset.avatar]: compress(img, 320, 0.85, 60000, true) } });
       toast('Photo updated');
       render();
     }
